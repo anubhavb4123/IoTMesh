@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useWled, useWledSlider } from "@/hooks/useWled";
 import { cn } from "@/lib/utils";
-import { rgbToHex, COLOR_SWATCHES } from "@/lib/wled";
+import { rgbToHex, COLOR_SWATCHES, formatCountdownSeconds } from "@/lib/wled";
 import {
   Sparkles,
   Power,
@@ -13,6 +13,7 @@ import {
   WifiOff,
   Flame,
   Zap,
+  Clock,
 } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 
@@ -27,6 +28,7 @@ export function WledDeviceCard() {
     segment,
     primaryColor,
     currentEffectName,
+    remainingTimerSeconds,
     togglePower,
     setBrightness,
     setColor,
@@ -179,6 +181,12 @@ export function WledDeviceCard() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {connected && state?.nl?.on && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-400/30">
+                <Clock className="w-3 h-3" />
+                {formatCountdownSeconds(remainingTimerSeconds)}
+              </span>
+            )}
             <span
               className={cn(
                 "text-[10px] font-mono font-bold px-2 py-0.5 rounded-full",

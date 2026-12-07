@@ -1,8 +1,8 @@
 import { Link } from "react-router-dom";
 import { useWled } from "@/hooks/useWled";
 import { cn } from "@/lib/utils";
-import { rgbToHex } from "@/lib/wled";
-import { Sparkles, ChevronRight } from "lucide-react";
+import { rgbToHex, formatCountdownSeconds } from "@/lib/wled";
+import { Sparkles, ChevronRight, Clock } from "lucide-react";
 
 export function WledDashboardItem() {
   const {
@@ -13,6 +13,7 @@ export function WledDashboardItem() {
     busy,
     primaryColor,
     currentEffectName,
+    remainingTimerSeconds,
     togglePower,
   } = useWled();
 
@@ -52,6 +53,12 @@ export function WledDashboardItem() {
             >
               {connected ? "LIVE" : loading ? "CONNECTING" : "OFFLINE"}
             </span>
+            {connected && state?.nl?.on && (
+              <span className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
+                <Clock className="w-2.5 h-2.5" />
+                {formatCountdownSeconds(remainingTimerSeconds)}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-[#797a82] truncate">
             {connected

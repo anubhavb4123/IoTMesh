@@ -2,6 +2,8 @@ import { useDeviceControls } from "@/hooks/useDeviceControls";
 import { useState, useMemo } from "react";
 import { Layout } from "@/components/Layout";
 import { useSchedules, formatRemainingSeconds, formatTime12H, formatDaysSummary } from "@/hooks/useSchedules";
+import { useWled } from "@/hooks/useWled";
+import { WledSchedulerPanel } from "@/components/wled/WledSchedulerPanel";
 import { ALL_DEVICES, getDeviceMeta, DeviceMeta } from "@/lib/devices";
 import { firebaseService, ControlData, ScheduleItem, ScheduleAction, RepeatType } from "@/lib/firebase";
 import { cn } from "@/lib/utils";
@@ -53,6 +55,7 @@ export default function Schedules() {
   } = useSchedules();
 
   const { controlData: controls, status: switchStatus } = useDeviceControls();
+  const wled = useWled({ includePresets: true, includeConfig: true });
 
   // Filter & Search states
   const [roomFilter, setRoomFilter] = useState<string>("all");
@@ -888,6 +891,9 @@ export default function Schedules() {
             </div>
           )}
         </div>
+
+        {/* ── PIXEL LED (WLED) TIMERS & HARDWARE SCHEDULING ── */}
+        <WledSchedulerPanel wled={wled} showStudioLink />
 
         {/* ── CREATE / EDIT MODAL DIALOG ── */}
         {isModalOpen && (

@@ -6,7 +6,9 @@ import {
   hexToRgb,
   COLOR_SWATCHES,
   DEFAULT_WLED_IP,
+  formatCountdownSeconds,
 } from "@/lib/wled";
+import { WledSchedulerPanel } from "@/components/wled/WledSchedulerPanel";
 import { cn } from "@/lib/utils";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
@@ -39,6 +41,7 @@ import { sounds } from "@/lib/sounds";
 import { haptic } from "@/lib/haptic";
 
 export default function WledControl() {
+  const wled = useWled({ includePresets: true, includeConfig: true });
   const {
     endpoint,
     state,
@@ -51,6 +54,8 @@ export default function WledControl() {
     connected,
     loading,
     busy,
+    scheduleBusy,
+    remainingTimerSeconds,
     error,
     lastSeen,
     primaryColor,
@@ -67,11 +72,12 @@ export default function WledControl() {
     setPalette,
     setPreset,
     setNightlight,
+    saveCurrentPreset,
     setScene,
     updateEndpoint,
     resetEndpoint,
     refresh,
-  } = useWled({ includePresets: true });
+  } = wled;
 
   // Tabs: "studio" vs "native_ui"
   const [activeTab, setActiveTab] = useState<"studio" | "native_ui">("studio");
@@ -82,6 +88,7 @@ export default function WledControl() {
   // Endpoint / IP edit modal state
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [ipInput, setIpInput] = useState(endpoint);
+  const [newPresetName, setNewPresetName] = useState("");
 
   // Colors & Sliders
   const isPowerOn = connected && !!state?.on;
@@ -422,16 +429,23 @@ export default function WledControl() {
                     </div>
                   </div>
 
-                  {/* Quick Nightlight Button */}
-                  <button
-                    type="button"
-                    onClick={setNightlight}
-                    disabled={!isPowerOn}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/80 hover:bg-white border border-black/[0.06] text-xs font-bold text-[#18191c] shadow-sm transition-all disabled:opacity-50"
-                  >
-                    <Moon className="w-4 h-4 text-amber-500" />
-                    <span>30m Nightlight Fade</span>
-                  </button>
+                  {/* Quick Nightlight / Timer Status Button */}
+                  {connected && state?.nl?.on ? (
+                    <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-100 border border-amber-300 text-xs font-mono font-bold text-amber-900 shadow-sm">
+                      <Clock className="w-4 h-4 text-amber-600 animate-pulse" />
+                      <span>Timer: {formatCountdownSeconds(remainingTimerSeconds)}</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={setNightlight}
+                      disabled={!isPowerOn}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/80 hover:bg-white border border-black/[0.06] text-xs font-bold text-[#18191c] shadow-sm transition-all disabled:opacity-50"
+                    >
+                      <Moon className="w-4 h-4 text-amber-500" />
+                      <span>30m Nightlight Fade</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Master Brightness Slider */}
@@ -547,6 +561,9 @@ export default function WledControl() {
                 </div>
               </div>
             </div>
+
+            {/* ── TIMERS & HARDWARE SCHEDULING ── */}
+            <WledSchedulerPanel wled={wled} />
 
             {/* ── ROW 2: COLOR STUDIO & PALETTES ── */}
             <div className="clay-card p-6 space-y-5">
@@ -685,33 +702,58 @@ export default function WledControl() {
               </div>
 
               {/* Presets saved on the controller */}
-              <div className="pt-3 border-t border-black/[0.06] flex items-center justify-between gap-3 flex-wrap">
-                <span className="text-[11px] font-mono font-bold text-[#797a82] uppercase">
-                  WLED Hardware Presets
-                </span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {presets?.map(({ id, name }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setPreset(id)}
-                      disabled={!connected}
-                      aria-pressed={state?.ps === id}
-                      className={cn(
-                        "min-h-11 px-3 rounded-xl text-xs font-bold transition-all shadow-sm",
-                        state?.ps === id
-                          ? "bg-[#18191c] text-white"
-                          : "bg-white text-[#55565d] hover:bg-[#edece8] border border-black/[0.06]"
-                      )}
-                    >
-                      {name}
-                    </button>
-                  ))}
-                  {!presets?.length && (
-                    <span className="text-xs text-[#797a82]">
-                      {presetsError ? "Presets unavailable" : presets ? "No presets saved" : "—"}
-                    </span>
-                  )}
+              <div className="pt-3 border-t border-black/[0.06] space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-[11px] font-mono font-bold text-[#797a82] uppercase">
+                    WLED Hardware Presets
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {presets?.map(({ id, name }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setPreset(id)}
+                        disabled={!connected}
+                        aria-pressed={state?.ps === id}
+                        className={cn(
+                          "min-h-11 px-3 rounded-xl text-xs font-bold transition-all shadow-sm",
+                          state?.ps === id
+                            ? "bg-[#18191c] text-white"
+                            : "bg-white text-[#55565d] hover:bg-[#edece8] border border-black/[0.06]"
+                        )}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                    {!presets?.length && (
+                      <span className="text-xs text-[#797a82]">
+                        {presetsError ? "Presets unavailable" : presets ? "No presets saved" : "—"}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Save current look as a hardware preset */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Input
+                    placeholder="Save current look as preset (e.g. Evening Glow)..."
+                    value={newPresetName}
+                    onChange={(e) => setNewPresetName(e.target.value)}
+                    disabled={!connected || scheduleBusy}
+                    className="max-w-xs h-9 text-xs rounded-xl bg-white/90 border-black/[0.08]"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!connected || scheduleBusy}
+                    onClick={async () => {
+                      const savedId = await saveCurrentPreset(newPresetName);
+                      if (savedId !== null) setNewPresetName("");
+                    }}
+                    className="h-9 rounded-xl text-xs bg-[#18191c] text-white hover:bg-neutral-800"
+                  >
+                    Save Preset
+                  </Button>
                 </div>
               </div>
             </div>

@@ -79,6 +79,7 @@ export interface WledInfo {
   core: string;
   freeheap: number;
   uptime: number;
+  time?: string;
   opt?: number;
   brand: string;
   product: string;
@@ -105,13 +106,76 @@ export interface WledSegmentUpdate {
   pal?: number;
 }
 
+export interface WledTimerSlot {
+  en: number; // 1 = enabled, 0 = disabled
+  hour: number; // 0-23 (or 255 = Sunrise, 254 = Sunset)
+  min: number; // 0-59 (or -120..120 offset for Sunrise/Sunset)
+  macro: number; // Preset ID (1..250)
+  dow: number; // Bitmask: Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64 (127 = everyday)
+  start?: { mon: number; day: number };
+  end?: { mon: number; day: number };
+}
+
+export interface WledNtpConfig {
+  en: boolean;
+  host?: string;
+  tz: number; // 14 = IST (India), 0 = GMT/UTC
+  offset: number; // UTC offset in seconds
+  ampm?: boolean;
+  ln?: number;
+  lt?: number;
+}
+
+export interface WledConfig {
+  if?: {
+    ntp?: WledNtpConfig;
+  };
+  timers?: {
+    cntdwn?: { goal: number[]; macro: number };
+    ins?: WledTimerSlot[];
+  };
+  light?: {
+    nl?: {
+      mode: number;
+      dur: number;
+      tbri: number;
+      macro?: number;
+    };
+  };
+}
+
+export interface WledConfigUpdate {
+  if?: {
+    ntp?: Partial<WledNtpConfig>;
+  };
+  timers?: {
+    ins: WledTimerSlot[];
+  };
+}
+
 export interface WledUpdate {
   on?: boolean;
   bri?: number;
+  time?: number;
   seg?: WledSegmentUpdate[];
   ps?: number;
-  nl?: { on: boolean; dur: number; mode: number; tbri: number };
+  psave?: number;
+  pdel?: number;
+  n?: string;
+  o?: boolean;
+  nl?: { on: boolean; dur?: number; mode?: number; tbri?: number };
 }
+
+export interface WledPreset {
+  id: number;
+  name: string;
+  on?: boolean;
+  bri?: number;
+}
+
+export const WLED_PRESET_TURN_ON = 249;
+export const WLED_PRESET_TURN_OFF = 250;
+export const WLED_MAX_TIMER_SLOTS = 64;
 
 // Curated color swatches
 export const COLOR_SWATCHES = [
@@ -196,19 +260,143 @@ export function getMainSegment(state: WledState | undefined) {
   return state?.seg.find((segment) => segment.id === state.mainseg) ?? state?.seg[0];
 }
 
+// JS Date.getDay(): 0=Sun, 1=Mon, ..., 6=Sat
+// WLED dow bitmask: Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64
+const JS_DAY_TO_WLED_BIT = [64, 1, 2, 4, 8, 16, 32] as const;
+
+export function daysToWledDow(jsDays: number[]): number {
+  let mask = 0;
+  for (const day of jsDays) {
+    const bit = JS_DAY_TO_WLED_BIT[day];
+    if (bit) mask |= bit;
+  }
+  return mask;
+}
+
+export function wledDowToDays(dow: number): number[] {
+  const days: number[] = [];
+  for (let jsDay = 0; jsDay < 7; jsDay++) {
+    if ((dow & JS_DAY_TO_WLED_BIT[jsDay]) !== 0) {
+      days.push(jsDay);
+    }
+  }
+  return days;
+}
+
+export function formatWledDowSummary(dow: number): string {
+  const mask = dow & 127;
+  if (mask === 127) return "Daily";
+  if (mask === 31) return "Mon – Fri";
+  if (mask === 96) return "Sat & Sun";
+  if (mask === 0) return "No days";
+  const ordered: [number, string][] = [
+    [1, "Mon"],
+    [2, "Tue"],
+    [4, "Wed"],
+    [8, "Thu"],
+    [16, "Fri"],
+    [32, "Sat"],
+    [64, "Sun"],
+  ];
+  return ordered
+    .filter(([bit]) => (mask & bit) !== 0)
+    .map(([, label]) => label)
+    .join(", ");
+}
+
+export function formatWledTime12H(hour: number, min: number): string {
+  if (hour === 255) {
+    if (min === 0) return "Sunrise";
+    return min > 0 ? `Sunrise +${min}m` : `Sunrise ${min}m`;
+  }
+  if (hour === 254) {
+    if (min === 0) return "Sunset";
+    return min > 0 ? `Sunset +${min}m` : `Sunset ${min}m`;
+  }
+  const normalizedHour = ((hour % 24) + 24) % 24;
+  const ampm = normalizedHour >= 12 ? "PM" : "AM";
+  const h12 = normalizedHour % 12 === 0 ? 12 : normalizedHour % 12;
+  return `${String(h12).padStart(2, "0")}:${String(Math.max(0, Math.min(59, min))).padStart(2, "0")} ${ampm}`;
+}
+
+export function formatCountdownSeconds(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+export function getRemainingTimerSeconds(
+  nl: WledState["nl"] | undefined,
+  dataUpdatedAt?: number,
+  nowMs: number = Date.now(),
+): number {
+  if (!nl?.on) return 0;
+  const elapsedSec = dataUpdatedAt ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1000)) : 0;
+  // WLED can briefly report negative nl.rem immediately after POST before the next loop() tick.
+  const baseRem = typeof nl.rem === "number" && nl.rem >= 0 ? nl.rem : Math.max(1, nl.dur || 1) * 60;
+  return Math.max(0, baseRem - elapsedSec);
+}
+
+export function parseWledDeviceTimeMs(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2}),\s*(\d{1,2}):(\d{1,2}):(\d{1,2})$/);
+  if (!match) return null;
+  const [, y, m, d, hh, mm, ss] = match;
+  return new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)).getTime();
+}
+
+export function getDesiredNtpConfig(): WledNtpConfig {
+  const tzName = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+  const isIndia = tzName === "Asia/Kolkata" || tzName === "Asia/Calcutta";
+  if (isIndia) {
+    return {
+      en: true,
+      host: "0.wled.pool.ntp.org",
+      tz: 14, // WLED built-in IST (India)
+      offset: 0,
+      ampm: false,
+    };
+  }
+  return {
+    en: true,
+    host: "0.wled.pool.ntp.org",
+    tz: 0,
+    offset: -new Date().getTimezoneOffset() * 60,
+    ampm: false,
+  };
+}
+
+export function isClockOutOfSync(info?: WledInfo, ntp?: WledNtpConfig): boolean {
+  if (!info) return false;
+  if (ntp && !ntp.en) return true;
+  const desired = getDesiredNtpConfig();
+  if (ntp && (ntp.tz !== desired.tz || ntp.offset !== desired.offset)) return true;
+  const deviceMs = parseWledDeviceTimeMs(info.time);
+  if (deviceMs === null) return true;
+  return Math.abs(Date.now() - deviceMs) > 90_000;
+}
+
 export class WledClient {
   constructor(private readonly endpoint: string) {}
 
-  private async request<T>(path: string, signal?: AbortSignal, update?: WledUpdate): Promise<T> {
+  private async request<T>(
+    path: string,
+    signal?: AbortSignal,
+    body?: Record<string, unknown>,
+  ): Promise<T> {
     const useDevProxy = import.meta.env?.DEV && this.endpoint === DEFAULT_WLED_IP &&
       ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
     const url = `${useDevProxy ? "/api/wled" : this.endpoint}${path}`;
-    const timeout = AbortSignal.timeout(3500);
+    const timeout = AbortSignal.timeout(4000);
     try {
       const response = await fetch(url, {
-        method: update ? "POST" : "GET",
-        headers: update ? { "Content-Type": "application/json" } : undefined,
-        body: update ? JSON.stringify({ ...update, v: true }) : undefined,
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
         credentials: "omit",
         cache: "no-store",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -237,18 +425,37 @@ export class WledClient {
     };
   }
 
-  async getPresets(signal?: AbortSignal): Promise<{ id: number; name: string }[]> {
-    const data = await this.request<Record<string, { n?: string } | null>>("/presets.json", signal);
+  async getPresets(signal?: AbortSignal): Promise<WledPreset[]> {
+    const data = await this.request<Record<string, { n?: string; on?: boolean; bri?: number } | null>>("/presets.json", signal);
     return Object.entries(data).flatMap(([key, preset]) => {
       const id = Number(key);
       if (!Number.isInteger(id) || id < 1 || id > 250 || !preset) return [];
-      return [{ id, name: preset.n || `Preset ${id}` }];
+      return [{ id, name: preset.n || `Preset ${id}`, on: preset.on, bri: preset.bri }];
     });
+  }
+
+  async getConfig(signal?: AbortSignal): Promise<WledConfig> {
+    const data = await this.request<WledConfig>("/json/cfg", signal);
+    if (!data || typeof data !== "object") {
+      throw new Error("WLED did not return device configuration.");
+    }
+    return data;
+  }
+
+  async updateConfig(update: WledConfigUpdate): Promise<void> {
+    const response = await this.request<{ success?: boolean }>(
+      "/json/cfg",
+      undefined,
+      update as unknown as Record<string, unknown>,
+    );
+    if (response?.success === false) {
+      throw new Error("WLED rejected the configuration update.");
+    }
   }
 
   async updateState(update: WledUpdate): Promise<WledState> {
     const response = await this.request<Partial<WledState> & { state?: WledState; success?: boolean }>(
-      "/json/state", undefined, update,
+      "/json/state", undefined, { ...update, v: true } as unknown as Record<string, unknown>,
     );
     if (isWledState(response)) return response;
     if (isWledState(response?.state)) return response.state;
@@ -259,5 +466,74 @@ export class WledClient {
       if (isWledState(state)) return state;
     }
     throw new Error("WLED did not confirm its state.");
+  }
+
+  async syncClockAndTimezone(currentNtp?: WledNtpConfig): Promise<void> {
+    const desired = getDesiredNtpConfig();
+    if (
+      !currentNtp ||
+      currentNtp.en !== desired.en ||
+      currentNtp.tz !== desired.tz ||
+      currentNtp.offset !== desired.offset ||
+      currentNtp.ampm !== desired.ampm
+    ) {
+      await this.updateConfig({ if: { ntp: desired } });
+    }
+    await this.updateState({ time: Math.floor(Date.now() / 1000) });
+  }
+
+  async savePresetWithPayload(
+    id: number,
+    name: string,
+    payload: Omit<WledUpdate, "psave" | "o" | "n">,
+    previousState?: WledState,
+  ): Promise<void> {
+    await this.updateState({
+      ...payload,
+      o: true,
+      psave: id,
+      n: name,
+    });
+    if (previousState && typeof payload.on === "boolean" && previousState.on !== payload.on) {
+      await this.updateState({
+        on: previousState.on,
+        ...(previousState.on ? { bri: previousState.bri } : {}),
+      });
+    }
+  }
+
+  async saveCurrentStateAsPreset(id: number, name: string): Promise<void> {
+    await this.updateState({
+      psave: id,
+      n: name,
+    });
+  }
+
+  async deletePreset(id: number): Promise<void> {
+    await this.updateState({ pdel: id });
+  }
+
+  async ensureActionPreset(action: "on" | "off", currentState?: WledState): Promise<number> {
+    const presets = await this.getPresets();
+    const targetId = action === "on" ? WLED_PRESET_TURN_ON : WLED_PRESET_TURN_OFF;
+    if (presets.some((p) => p.id === targetId)) {
+      return targetId;
+    }
+    if (action === "on") {
+      await this.savePresetWithPayload(
+        targetId,
+        "IoTMesh Turn ON",
+        { on: true, bri: 255 },
+        currentState,
+      );
+    } else {
+      await this.savePresetWithPayload(
+        targetId,
+        "IoTMesh Turn OFF",
+        { on: false },
+        currentState,
+      );
+    }
+    return targetId;
   }
 }

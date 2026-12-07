@@ -9,10 +9,10 @@ export default defineConfig(({ mode }) => ({
     host: "::",
     port: 8080,
     proxy: {
-      "^/api/wled/(?:json(?:/state)?|presets\\.json)(?:\\?|$)": {
+      "^/api/wled/(?:json(?:/(?:state|cfg))?|presets\\.json)(?:\\?|$)": {
         target: "http://192.168.29.40",
         changeOrigin: true,
-        proxyTimeout: 3500,
+        proxyTimeout: 4000,
         rewrite: (p) => p.replace(/^\/api\/wled/, ""),
       },
     },
