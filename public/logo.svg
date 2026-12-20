@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 140" fill="none" role="img" aria-label="IoTMesh">
+  <!-- Bold architectural geometric I + M mesh monogram in pure white -->
+  <path
+    d="M18 18H44V122H18V18Z"
+    fill="#FFFFFF"
+  />
+  <path
+    d="M58 18H84L116 74L148 18H174V122H148V62L116 116L84 62V122H58V18Z"
+    fill="#FFFFFF"
+  />
+  <!-- Architectural node accent connecting the mesh -->
+  <path
+    d="M188 18H206V122H188V92L174 70L188 48V18Z"
+    fill="#FFFFFF"
+  />
+</svg>
